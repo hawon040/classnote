@@ -1,3 +1,5 @@
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>수업노트</title>
 <meta name="claude:viewport-fit-sides" content="cover">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -197,6 +199,24 @@ button:active{transform:scale(.95)}
 /* FAB 미세 상승 유지 */
 .fab{transition:transform .12s ease,box-shadow .2s}
 
+/* 에타 자동인식 리뷰 */
+.etahead{display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;font-size:13px;font-weight:800;color:var(--cream)}
+.etaredo{font-size:12px;color:var(--lime);font-weight:800}
+.etahint{font-size:11.5px;color:var(--muted);margin-bottom:9px;line-height:1.45}
+.etaswap{display:flex;align-items:center;gap:7px;font-size:12.5px;font-weight:700;color:var(--cream);margin-bottom:12px}
+.etaswap input{width:17px;height:17px;accent-color:var(--lime)}
+.etalist{display:flex;flex-direction:column;gap:9px;max-height:46vh;overflow-y:auto;margin-bottom:13px;-webkit-overflow-scrolling:touch}
+.etarow{position:relative;background:#1a1a1a;border:1px solid var(--line);border-radius:13px;padding:11px 36px 11px 13px}
+.etadot{position:absolute;left:0;top:11px;bottom:11px;width:4px;border-radius:0 3px 3px 0}
+.etin{background:#111;border:1px solid var(--line);border-radius:9px;color:var(--fg);font-size:13px;padding:8px 9px;font-family:inherit}
+.ename{width:100%;font-weight:800;margin-bottom:8px}
+.etameta{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.etameta .eday{flex:0 0 auto;padding:7px 6px}
+.etameta .est,.etameta .een{flex:1 1 86px;min-width:0}
+.etameta .eroom{flex:1 1 100%}
+.etadel{position:absolute;right:9px;top:9px;width:23px;height:23px;border-radius:50%;background:#2a2a2a;color:var(--muted);font-size:12px;display:flex;align-items:center;justify-content:center}
+.spin{width:28px;height:28px;border:3px solid #333;border-top-color:var(--lime);border-radius:50%;animation:spin .8s linear infinite;margin-bottom:4px}
+@keyframes spin{to{transform:rotate(360deg)}}
 @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
 </style>
 
@@ -252,6 +272,7 @@ let state={currentSem:"2026-2", semesters:{}, records:[]};
 let view="home";
 let sel={classId:null, week:"current", wkOpen:false};   // 수업별 화면 상태
 let semOpen=false, addMethod="manual", capRef=null, _lastView=null;
+let etaResult=null, etaImg=null, etaBusy=false, etaBusy2=false;
 let quick={open:false, classId:null, type:"memo", tag:"일반", photo:null, exif:null};
 
 const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,6);
@@ -359,7 +380,8 @@ function renderHome(){
   const bodyH=hours*rowH;
   // 화면 너비에 맞춰 열 너비 자동
   const gutter=30, cols=5;
-  const usable=Math.max(300,(content.clientWidth||390)-32);
+  const vw=document.documentElement.clientWidth||window.innerWidth||390;
+  const usable=Math.max(260,Math.min(content.clientWidth||vw, vw)-32);
   const colW=(usable-gutter)/cols;
   let lines="",labs="",vls="",blocks="";
   for(let h=0;h<=hours;h++){
@@ -599,6 +621,90 @@ function recHTML(r){
     ${inner}<button class="rdel" data-del="${r.id}">삭제</button></div>`;
 }
 
+/* ===== 에타(에브리타임) 시간표 사진 자동 인식 ===== */
+function rgbHex(c){return '#'+c.map(v=>Math.max(0,Math.min(255,v|0)).toString(16).padStart(2,'0')).join('');}
+function analyzeEta(img){
+  const SCALE_W=720, s=Math.min(1,SCALE_W/img.naturalWidth);
+  const w=Math.round(img.naturalWidth*s), h=Math.round(img.naturalHeight*s);
+  const cv=document.createElement('canvas');cv.width=w;cv.height=h;
+  const ctx=cv.getContext('2d',{willReadFrequently:true});ctx.drawImage(img,0,0,w,h);
+  const D=ctx.getImageData(0,0,w,h).data;
+  const col=(x,y)=>{const p=(y*w+x)*4,r=D[p],g=D[p+1],b=D[p+2],mx=Math.max(r,g,b),mn=Math.min(r,g,b);return (mx-mn)>40&&mx>120;};
+  const seen=new Uint8Array(w*h), comps=[], minArea=0.004*w*h, sx=new Int32Array(w*h), sy=new Int32Array(w*h);
+  for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+    const id=y*w+x; if(seen[id])continue; seen[id]=1; if(!col(x,y))continue;
+    let sp=1; sx[0]=x;sy[0]=y; let minx=x,maxx=x,miny=y,maxy=y,area=0,rs=0,gs=0,bs=0;
+    while(sp){sp--;const cx=sx[sp],cy=sy[sp];area++;const p=(cy*w+cx)*4;rs+=D[p];gs+=D[p+1];bs+=D[p+2];
+      if(cx<minx)minx=cx;if(cx>maxx)maxx=cx;if(cy<miny)miny=cy;if(cy>maxy)maxy=cy;
+      const nb=[[cx-1,cy],[cx+1,cy],[cx,cy-1],[cx,cy+1]];
+      for(let k=0;k<4;k++){const nx=nb[k][0],ny=nb[k][1];if(nx<0||ny<0||nx>=w||ny>=h)continue;const nid=ny*w+nx;if(seen[nid])continue;seen[nid]=1;if(col(nx,ny)){sx[sp]=nx;sy[sp]=ny;sp++;}}
+    }
+    if(area>minArea&&(maxx-minx)>w*0.04&&(maxy-miny)>h*0.012)comps.push({x0:minx,y0:miny,x1:maxx,y1:maxy,color:[Math.round(rs/area),Math.round(gs/area),Math.round(bs/area)]});
+  }
+  if(!comps.length)return{blocks:[]};
+  const xGrid0=Math.min(...comps.map(c=>c.x0));
+  const lefts=[...new Set(comps.map(c=>c.x0))].sort((a,b)=>a-b), clu=[];
+  for(const v of lefts){const g=clu[clu.length-1];if(!g||v-g[g.length-1]>w*0.04)clu.push([v]);else g.push(v);}
+  const colLefts=clu.map(c=>Math.min(...c));
+  const colW=colLefts.length>1?Math.round((colLefts[colLefts.length-1]-colLefts[0])/(colLefts.length-1)):Math.round(w*0.19);
+  let hourH=Math.round(h*0.052), yGrid0=comps.reduce((m,c)=>Math.min(m,c.y0),1e9);
+  const gx0=Math.round(xGrid0+3*colW+colW*0.12), gx1=Math.round(xGrid0+3*colW+colW*0.88);
+  if(gx1>gx0&&gx1<w){
+    const gr=new Float32Array(h);
+    for(let y=0;y<h;y++){let c=0,t=0;for(let x=gx0;x<gx1;x++){const p=(y*w+x)*4,r=D[p],g=D[p+1],b=D[p+2],mx=Math.max(r,g,b),mn=Math.min(r,g,b);t++;if((mx-mn)<24&&mx>175&&mx<240)c++;}gr[y]=t?c/t:0;}
+    let gy=[];for(let y=0;y<h;y++){if(gr[y]>0.4){const g=gy[gy.length-1];if(g&&y-g[g.length-1]<=6)g.push(y);else gy.push([y]);}}
+    gy=gy.map(g=>Math.round(g.reduce((a,b)=>a+b,0)/g.length));
+    const diffs=[];for(let i=1;i<gy.length;i++){const d=gy[i]-gy[i-1];if(d>h*0.035&&d<h*0.075)diffs.push(d);}
+    if(diffs.length){diffs.sort((a,b)=>a-b);hourH=diffs[Math.floor(diffs.length/2)];
+      for(const y of gy){if(gy.some(y2=>Math.abs((y+hourH)-y2)<hourH*0.12)){yGrid0=y;break;}}}
+  }
+  const topHour=9, inv=1/s;
+  const toHHMM=py=>{let h2=Math.round((topHour+(py-yGrid0)/hourH)*2)/2;let H=Math.floor(h2),M=Math.round((h2-H)*60);if(H<0)H=0;if(H>23)H=23;return (H<10?'0':'')+H+':'+(M<10?'0':'')+M;};
+  const blocks=comps.map(c=>({day:Math.max(0,Math.min(4,Math.round((c.x0-xGrid0)/colW))),start:toHHMM(c.y0),end:toHHMM(c.y1),color:c.color,
+      box:[Math.round(c.x0*inv),Math.round(c.y0*inv),Math.round(c.x1*inv),Math.round(c.y1*inv)]}))
+    .sort((a,b)=>a.day-b.day||a.start.localeCompare(b.start));
+  return{blocks};
+}
+function cropBlockUrl(img,box){
+  const pad=4,x0=Math.max(0,box[0]-pad),y0=Math.max(0,box[1]-pad),x1=Math.min(img.naturalWidth,box[2]+pad),y1=Math.min(img.naturalHeight,box[3]+pad);
+  const cw=x1-x0,ch=y1-y0,cv=document.createElement('canvas');cv.width=cw;cv.height=ch;
+  cv.getContext('2d').drawImage(img,x0,y0,cw,ch,0,0,cw,ch);return cv.toDataURL('image/png');
+}
+function parseEtaText(text){
+  let lines=(text||'').split('\n').map(s=>s.trim()).filter(s=>s.length);
+  let room='';const ri=lines.findIndex(l=>/(본부|백석|공학|과학|관$|강당|\d{3})/.test(l));
+  if(ri>=0){room=lines[ri];lines.splice(ri,1);}
+  const name=lines.join(' ').replace(/\s+/g,' ').trim();
+  return{name,room};
+}
+let _tess=null;
+function loadTesseract(){if(_tess)return _tess;_tess=new Promise((res,rej)=>{const sc=document.createElement('script');sc.src='https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js';sc.onload=()=>res(window.Tesseract);sc.onerror=rej;document.head.appendChild(sc);});return _tess;}
+async function runEtaOcr(){
+  if(!etaImg||!etaResult)return;etaBusy2=true;updateEtaHead();
+  try{
+    const T=await loadTesseract();const worker=await T.createWorker('kor+eng');
+    for(let i=0;i<(etaResult?etaResult.length:0);i++){
+      try{const url=cropBlockUrl(etaImg,etaResult[i].box);const rec=await worker.recognize(url);const pr=parseEtaText(rec.data.text);
+        if(etaResult&&etaResult[i]&&!etaResult[i]._edited){etaResult[i].name=pr.name;etaResult[i].room=pr.room;
+          const row=document.querySelector('.etarow[data-i="'+i+'"]');
+          if(row){const n=row.querySelector('.ename'),rm=row.querySelector('.eroom');if(n&&!n.value)n.value=pr.name;if(rm&&!rm.value)rm.value=pr.room;}}
+      }catch(e){}
+    }
+    await worker.terminate();
+  }catch(e){}
+  etaBusy2=false;updateEtaHead();
+}
+function updateEtaHead(){const el=document.getElementById('etaHeadInfo');if(el&&etaResult)el.textContent=etaResult.length+'개 수업 인식'+(etaBusy2?' · 과목명 읽는 중…':'');}
+function applyEtaClasses(){
+  if(!etaResult||!etaResult.length)return;
+  const rep=document.getElementById('etaReplace');
+  if(rep&&rep.checked)state.semesters[state.currentSem]=[];
+  const arr=(state.semesters[state.currentSem]=state.semesters[state.currentSem]||[]);let added=0;
+  etaResult.forEach(r=>{const st=toMin(r.start),en=toMin(r.end);if(!(en>st))return;
+    arr.push({id:uid(),name:(r.name||'수업').trim(),prof:'',room:(r.room||'').trim(),day:r.day,start:st,end:en,color:r.color?rgbHex(r.color):PALETTE[arr.length%PALETTE.length]});added++;});
+  save();etaResult=null;etaImg=null;toast(added+'개 수업을 '+semLabel(state.currentSem)+'에 추가');view="home";render();
+}
+
 /* --- 수업 추가 --- */
 function renderAddClass(){
   content.innerHTML=`
@@ -610,7 +716,7 @@ function renderAddClass(){
     <div class="sublabel" style="margin-bottom:12px">방식 선택</div>
     <button class="opt ${addMethod==="photo"?"on":""}" data-m="photo">
       <span class="ic" style="background:var(--lime);color:var(--ink)"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="15" rx="2"/><circle cx="12" cy="12.5" r="3.2"/><path d="M8 5l1.5-2h5L16 5"/></svg></span>
-      <span><span class="ti">에타 캡처 보며 입력</span><span class="de">에브리타임 시간표 캡처를 띄워두고 보면서 입력 (자동 인식은 준비 중)</span></span>
+      <span><span class="ti">에타 시간표로 자동 추가</span><span class="de">에브리타임 시간표 캡처를 올리면 요일·시간을 자동 인식해 추가</span></span>
     </button>
     <button class="opt ${addMethod==="manual"?"on":""}" data-m="manual">
       <span class="ic" style="background:var(--tomato);color:var(--ink)"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg></span>
@@ -640,12 +746,56 @@ function renderAddClass(){
       save();toast(semLabel(state.currentSem)+"에 수업 추가됨");capRef=null;view="home";render();};
   };
   if(addMethod==="photo"){
-    const pv=capRef
-      ?`<img src="${capRef}" alt="에타 캡처"><span class="ex">이 캡처를 보고 아래에 입력 · 탭하면 다시 선택</span>`
-      :`<svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="var(--lime)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4M7 9l5-5 5 5"/><path d="M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/></svg><span style="color:var(--cream);font-weight:800">에타 시간표 캡처 올리기</span><span>캡처를 띄워두고 아래 폼에 입력하세요</span>`;
-    mb.innerHTML=`<label class="photopick" id="capPick">${pv}<input type="file" id="capFile" accept="image/*" hidden></label>${formHTML}`;
-    mb.querySelector("#capFile").onchange=e=>{const f=e.target.files[0];if(!f)return;processPhotoFile(f,(d)=>{if(d){capRef=d;renderAddClass();}else toast("이미지를 불러오지 못했어요");});};
-    wireForm();
+    if(etaResult){
+      const dn="월화수목금토일";
+      const rows=etaResult.map((r,i)=>`
+        <div class="etarow" data-i="${i}">
+          <span class="etadot" style="background:${r.color?rgbHex(r.color):'#86e63f'}"></span>
+          <input class="etin ename" placeholder="과목명" value="${esc(r.name||'')}">
+          <div class="etameta">
+            <select class="etin eday">${[0,1,2,3,4].map(d=>`<option value="${d}" ${d===r.day?'selected':''}>${dn[d]}</option>`).join('')}</select>
+            <input class="etin est" type="time" value="${r.start}">
+            <input class="etin een" type="time" value="${r.end}">
+            <input class="etin eroom" placeholder="강의실" value="${esc(r.room||'')}">
+          </div>
+          <button class="etadel" aria-label="삭제">✕</button>
+        </div>`).join('');
+      mb.innerHTML=`
+        <div class="etahead"><span id="etaHeadInfo">${etaResult.length}개 수업 인식${etaBusy2?' · 과목명 읽는 중…':''}</span>
+          <button class="etaredo" id="etaRedo">다시 선택</button></div>
+        <div class="etahint">요일·시간·색은 자동 인식됐어요. 과목명만 확인·수정하고 추가하세요.</div>
+        <label class="etaswap"><input type="checkbox" id="etaReplace" checked><span>현재 학기 기존 수업 지우고 교체</span></label>
+        <div class="etalist">${rows}</div>
+        <button class="btn" id="etaApply">${etaResult.length}개 수업 추가</button>`;
+      mb.querySelectorAll('.etarow').forEach(row=>{
+        const i=+row.dataset.i;
+        row.querySelector('.ename').oninput=e=>{etaResult[i].name=e.target.value;etaResult[i]._edited=true;};
+        row.querySelector('.eroom').oninput=e=>{etaResult[i].room=e.target.value;etaResult[i]._edited=true;};
+        row.querySelector('.eday').onchange=e=>{etaResult[i].day=+e.target.value;};
+        row.querySelector('.est').onchange=e=>{etaResult[i].start=e.target.value;};
+        row.querySelector('.een').onchange=e=>{etaResult[i].end=e.target.value;};
+        row.querySelector('.etadel').onclick=()=>{etaResult.splice(i,1);if(!etaResult.length){etaResult=null;etaImg=null;}renderAddClass();};
+      });
+      mb.querySelector('#etaRedo').onclick=()=>{etaResult=null;etaImg=null;renderAddClass();};
+      mb.querySelector('#etaApply').onclick=applyEtaClasses;
+    }else{
+      const prompt=etaBusy
+        ?`<div class="spin"></div><span style="color:var(--cream);font-weight:800">시간표 분석 중…</span><span>잠깐만요</span>`
+        :`<svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="var(--lime)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M3 9h18M9 4v16"/></svg><span style="color:var(--cream);font-weight:800">에타 시간표 캡처 올리기</span><span>요일·시간 자동 인식 → 과목명만 확인</span>`;
+      mb.innerHTML=`<label class="photopick" id="capPick">${prompt}<input type="file" id="capFile" accept="image/*" hidden ${etaBusy?'disabled':''}></label>`;
+      mb.querySelector('#capFile').onchange=e=>{const f=e.target.files[0];if(!f)return;
+        etaBusy=true;renderAddClass();
+        const img=new Image();
+        img.onload=()=>{setTimeout(()=>{try{
+          const r=analyzeEta(img);
+          if(!r.blocks||!r.blocks.length){etaBusy=false;renderAddClass();toast('수업 블록을 못 찾았어요. 다른 캡처나 직접 입력을 써주세요');return;}
+          etaImg=img;etaResult=r.blocks.map(b=>({name:'',room:'',day:b.day,start:b.start,end:b.end,color:b.color,box:b.box}));
+          etaBusy=false;renderAddClass();runEtaOcr();
+        }catch(err){etaBusy=false;renderAddClass();toast('분석 실패 — 직접 입력해 주세요');}},30);};
+        img.onerror=()=>{etaBusy=false;renderAddClass();toast('이미지를 불러오지 못했어요');};
+        const fr=new FileReader();fr.onload=ev=>{img.src=ev.target.result;};fr.readAsDataURL(f);
+      };
+    }
   }else{
     mb.innerHTML=formHTML;
     wireForm();
