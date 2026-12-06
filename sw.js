@@ -1,7 +1,7 @@
 /* 수업노트 PWA 서비스워커
    - HTML(문서): 네트워크 우선 → 항상 최신, 오프라인이면 캐시
    - 그 외(아이콘/manifest 등): 캐시 우선 */
-const CACHE = "subeomnote-v2";
+const CACHE = "subeomnote-v3";
 const ASSETS = ["./", "./index.html", "./manifest.webmanifest"];
 
 self.addEventListener("install", e => {

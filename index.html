@@ -238,7 +238,7 @@ button:active{transform:scale(.95)}
       </div>
     </div>
   </header>
-  <input type="file" id="camInput" accept="image/*" capture="environment" hidden>
+  <input type="file" id="camInput" accept="image/*" multiple hidden>
 
   <main class="content" id="content"></main>
 
@@ -814,8 +814,34 @@ document.getElementById("camBtn").onclick=()=>{
   if(classesCur().length===0){toast("먼저 수업을 추가하세요");view="addclass";render();return;}
   document.getElementById("camInput").click();
 };
-document.getElementById("camInput").onchange=e=>{const f=e.target.files[0];if(!f)return;
-  processPhotoFile(f,(dataUrl,exif)=>{if(!dataUrl){toast("사진을 불러오지 못했어요");return;}openCameraRecord(dataUrl,exif);});
+// 여러 장 일괄 처리: 각 사진의 촬영 시각(EXIF)으로 그 시각 수업·주차에 자동 분류
+const processPhotoFileP=f=>new Promise(res=>{try{processPhotoFile(f,(d,x)=>res({dataUrl:d,exif:x}));}catch(_){res({dataUrl:null,exif:null});}});
+async function importPhotos(files){
+  if(classesCur().length===0){toast("먼저 수업을 추가하세요");view="addclass";render();return;}
+  toast(`사진 ${files.length}장 분류 중…`);
+  let filed=0,noclass=0,notime=0;
+  for(const f of files){
+    const {dataUrl,exif}=await processPhotoFileP(f);
+    if(!dataUrl)continue;
+    if(!exif){notime++;continue;}                  // 촬영 시각 정보 없음(예: 일부 HEIC)
+    const day=wd0(exif.date), minute=toMin(exif.time);
+    const det=classifyAt(day,minute);               // 그 요일·시각에 진행 중인 수업
+    if(!det){noclass++;continue;}
+    const wk=weekOf(exif.date);
+    state.records.push({id:uid(),classId:det.id,type:"photo",content:dataUrl,tag:"일반",
+      date:exif.date,day,minute,week:wk,auto:true});
+    filed++;
+  }
+  if(filed)save();
+  view="byclass"; render();
+  const msg=`${filed}장 자동 분류`+(noclass?` · ${noclass}장 수업시간 외`:``)+(notime?` · ${notime}장 시각정보 없음`:``);
+  toast(filed||noclass||notime?msg:"사진을 불러오지 못했어요");
+}
+document.getElementById("camInput").onchange=e=>{
+  const files=Array.from(e.target.files||[]); if(!files.length)return;
+  if(files.length===1){                            // 한 장: 검토 시트로
+    processPhotoFile(files[0],(dataUrl,exif)=>{if(!dataUrl){toast("사진을 불러오지 못했어요");return;}openCameraRecord(dataUrl,exif);});
+  }else{ importPhotos(files); }                     // 여러 장: 일괄 자동 분류
   e.target.value="";};
 
 // 화면 크기 변경(회전/주소창 변화) 시 홈 시간표 다시 맞춤 — 디바운스, 입력 중엔 생략
